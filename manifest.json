@@ -1,7 +1,7 @@
 {
   "id": "postly-publisher",
   "name": "Postly",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minAppVersion": "1.4.0",
   "description": "Publish selected notes and images to a GitHub repository for your Postly blog.",
   "author": "turlamai",

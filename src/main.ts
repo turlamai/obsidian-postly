@@ -41,7 +41,7 @@ export default class PostlyPlugin extends Plugin {
     await this.loadSettings();
     this.addCommand({
       id: "push-current-note",
-      name: "Push current note to Postly blog",
+      name: "Publish current note",
       checkCallback: (checking: boolean) => {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         if (!view?.file || this.publishing) return false;
@@ -51,7 +51,7 @@ export default class PostlyPlugin extends Plugin {
     });
     this.addCommand({
       id: "withdraw-current-note",
-      name: "Withdraw current note from Postly blog",
+      name: "Withdraw current note",
       checkCallback: (checking: boolean) => {
         const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
         if (!file || this.publishing) return false;
@@ -329,7 +329,7 @@ class PostlySettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl("h2", { text: this.plugin.manifest.name });
+    new Setting(containerEl).setName(this.plugin.manifest.name).setHeading();
 
     new Setting(containerEl)
       .setName("Repository owner")
