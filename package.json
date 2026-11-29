@@ -1,6 +1,6 @@
 {
   "name": "obsidian-postly",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Push the current note to a postly blog repository as pure Markdown",
   "main": "main.js",
   "scripts": {
@@ -8,10 +8,9 @@
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "builtin-modules": "^3.3.0",
     "esbuild": "^0.21.0",
     "obsidian": "^1.4.0",
-    "typescript": "^5.4.0",
-    "tslib": "2.6.2"
+    "tslib": "2.6.2",
+    "typescript": "^5.4.0"
   }
 }
