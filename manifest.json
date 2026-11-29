@@ -1,9 +1,9 @@
 {
   "id": "postly-publisher",
-  "name": "postly publisher",
-  "version": "0.1.0",
+  "name": "Postly",
+  "version": "0.1.1",
   "minAppVersion": "1.4.0",
-  "description": "Push the current note to a postly blog repository as pure Markdown. Editor-independent: strips frontmatter, keeps content.",
+  "description": "Publish selected notes and images to a GitHub repository for your Postly blog.",
   "author": "turlamai",
   "isDesktopOnly": false
 }

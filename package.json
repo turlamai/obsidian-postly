@@ -1,6 +1,6 @@
 {
   "name": "obsidian-postly",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Push the current note to a postly blog repository as pure Markdown",
   "main": "main.js",
   "scripts": {

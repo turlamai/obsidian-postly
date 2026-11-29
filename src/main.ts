@@ -1,4 +1,4 @@
-// postly publisher — a deliberately thin Obsidian plugin.
+// Postly — a deliberately thin Obsidian plugin.
 //
 // It does exactly one thing: push the current note's pure Markdown to a
 // GitHub repository (the postly content repo). All rendering happens in the
@@ -41,7 +41,7 @@ export default class PostlyPlugin extends Plugin {
     await this.loadSettings();
     this.addCommand({
       id: "push-current-note",
-      name: "Push current note to postly blog",
+      name: "Push current note to Postly blog",
       checkCallback: (checking: boolean) => {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         if (!view?.file || this.publishing) return false;
@@ -51,7 +51,7 @@ export default class PostlyPlugin extends Plugin {
     });
     this.addCommand({
       id: "withdraw-current-note",
-      name: "Withdraw current note from postly blog",
+      name: "Withdraw current note from Postly blog",
       checkCallback: (checking: boolean) => {
         const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
         if (!file || this.publishing) return false;
@@ -329,7 +329,7 @@ class PostlySettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl("h2", { text: "postly publisher" });
+    containerEl.createEl("h2", { text: this.plugin.manifest.name });
 
     new Setting(containerEl)
       .setName("Repository owner")
