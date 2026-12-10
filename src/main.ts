@@ -8,7 +8,7 @@
 //   2. ensure the title: if the body has no H1, one is derived from the file
 //      name so the engine's title rule has something to find.
 
-import { App, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile, requestUrl } from "obsidian";
+import { App, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile, requestUrl, type SettingDefinitionRender } from "obsidian";
 
 interface PostlySettings {
   owner: string;
@@ -70,7 +70,20 @@ export default class PostlyPlugin extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const stored: unknown = await this.loadData();
+    const data = asRecord(stored);
+    const { owner, repo, branch, targetDir, token, stripFrontmatter } = data;
+    this.settings = {
+      owner: typeof owner === "string" ? owner : DEFAULT_SETTINGS.owner,
+      repo: typeof repo === "string" ? repo : DEFAULT_SETTINGS.repo,
+      branch: typeof branch === "string" ? branch : DEFAULT_SETTINGS.branch,
+      targetDir: typeof targetDir === "string" ? targetDir : DEFAULT_SETTINGS.targetDir,
+      token: typeof token === "string" ? token : DEFAULT_SETTINGS.token,
+      stripFrontmatter: typeof stripFrontmatter === "boolean" ? stripFrontmatter : DEFAULT_SETTINGS.stripFrontmatter,
+      publishedPaths: readSettingsMap(data.publishedPaths, isString),
+      publishedShas: readSettingsMap(data.publishedShas, isString),
+      withdrawnPaths: readSettingsMap(data.withdrawnPaths, (value): value is boolean => typeof value === "boolean"),
+    };
   }
 
   async saveSettings() {
@@ -125,7 +138,13 @@ export default class PostlyPlugin extends Plugin {
     const withdrawn = { ...this.settings.withdrawnPaths };
     let changed = false;
     for (const key of Object.keys(paths)) {
-      const parts = JSON.parse(key) as string[];
+      let parts: unknown;
+      try {
+        parts = JSON.parse(key);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(parts) || parts.length !== 5 || !parts.every(isString)) continue;
       const source = parts[4];
       if (source !== oldPath && !source.startsWith(oldPath + "/")) continue;
       parts[4] = newPath + source.slice(oldPath.length);
@@ -252,37 +271,67 @@ export default class PostlyPlugin extends Plugin {
     const api = async (method: string, suffix: string, body?: unknown) => {
       const response = await requestUrl({url: base + suffix, method, headers, ...(body === undefined ? {} : {body: JSON.stringify(body)}), throw: false});
       if (response.status < 200 || response.status >= 300) throw new Error("GitHub " + method + " " + response.status);
-      return response.json;
+      const result: unknown = response.json;
+      return asRecord(result);
     };
     const ref = branch.split("/").map(encodeURIComponent).join("/");
-    const parent = (await api("GET", "/git/ref/heads/" + ref)).object.sha;
-    const tree = (await api("GET", "/git/commits/" + parent)).tree.sha;
+    const parent = readSha(asRecord((await api("GET", "/git/ref/heads/" + ref)).object));
+    const tree = readSha(asRecord((await api("GET", "/git/commits/" + parent)).tree));
     const snapshot = await api("GET", "/git/trees/" + tree + "?recursive=1");
     if (snapshot.truncated) throw new Error("Repository tree too large to verify safely");
+    if (!Array.isArray(snapshot.tree)) throw new Error("GitHub returned an invalid repository tree");
     const entries = new Map<string, {sha: string; type: string; mode: string}>();
-    for (const entry of snapshot.tree) entries.set(entry.path, entry);
+    for (const value of snapshot.tree as unknown[]) {
+      const entry = asRecord(value);
+      if (typeof entry.path !== "string" || typeof entry.type !== "string" || typeof entry.mode !== "string") {
+        throw new Error("GitHub returned an invalid tree entry");
+      }
+      entries.set(entry.path, { sha: readSha(entry), type: entry.type, mode: entry.mode });
+    }
     const current = entries.get(path);
     if (known ? !current || current.type !== "blob" || current.mode !== "100644" || !expectedSha || current.sha !== expectedSha : Boolean(current)) {
       throw new Error("Remote article conflicts with the recorded publication");
     }
     const changes: {path: string; mode: string; type: string; sha: string}[] = [];
     const stage = async (target: string, encoded: string, immutable: boolean) => {
-      const blob = await api("POST", "/git/blobs", {content: encoded, encoding: "base64"});
+      const blobSha = readSha(await api("POST", "/git/blobs", {content: encoded, encoding: "base64"}));
       const previous = entries.get(target);
-      if (previous && (previous.type !== "blob" || previous.mode !== "100644" || (immutable && previous.sha !== blob.sha))) {
+      if (previous && (previous.type !== "blob" || previous.mode !== "100644" || (immutable && previous.sha !== blobSha))) {
         throw new Error("Unexpected existing asset: " + target);
       }
-      if (previous?.sha !== blob.sha) changes.push({path: target, mode: "100644", type: "blob", sha: blob.sha});
-      return blob.sha as string;
+      if (previous?.sha !== blobSha) changes.push({path: target, mode: "100644", type: "blob", sha: blobSha});
+      return blobSha;
     };
     for (const asset of assets) await stage(asset.path, asset.content, true);
     const sha = await stage(path, encodeBytes(new TextEncoder().encode(content)), false);
     if (!changes.length) return {sha};
-    const nextTree = await api("POST", "/git/trees", {base_tree: tree, tree: changes});
-    const commit = await api("POST", "/git/commits", {message: "postly: publish " + path, tree: nextTree.sha, parents: [parent]});
-    await api("PATCH", "/git/refs/heads/" + ref, {sha: commit.sha, force: false});
-    return {sha, url: "https://github.com/" + owner + "/" + repo + "/commit/" + commit.sha};
+    const nextTree = readSha(await api("POST", "/git/trees", {base_tree: tree, tree: changes}));
+    const commit = readSha(await api("POST", "/git/commits", {message: "postly: publish " + path, tree: nextTree, parents: [parent]}));
+    await api("PATCH", "/git/refs/heads/" + ref, {sha: commit, force: false});
+    return {sha, url: "https://github.com/" + owner + "/" + repo + "/commit/" + commit};
   }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function readSettingsMap<T>(value: unknown, isValue: (entry: unknown) => entry is T): Record<string, T> {
+  return Object.fromEntries(Object.entries(asRecord(value)).filter((entry): entry is [string, T] => isValue(entry[1])));
+}
+
+function readSha(value: Record<string, unknown>): string {
+  if (typeof value.sha !== "string" || !/^[a-f0-9]{40}$/i.test(value.sha)) {
+    throw new Error("GitHub returned an invalid object ID");
+  }
+  return value.sha;
 }
 
 interface PublicAsset { path: string; source: string; content: string; }
@@ -331,49 +380,51 @@ class PostlySettingTab extends PluginSettingTab {
     containerEl.empty();
     new Setting(containerEl).setName(this.plugin.manifest.name).setHeading();
 
-    new Setting(containerEl)
-      .setName("Repository owner")
-      .addText((t) => t.setValue(this.plugin.settings.owner).onChange(async (v) => {
-        this.plugin.settings.owner = v;
-        await this.plugin.saveSettings();
-      }));
-    new Setting(containerEl)
-      .setName("Repository")
-      .setDesc("The postly content repository (engine + blog/ + pages/).")
-      .addText((t) => t.setValue(this.plugin.settings.repo).onChange(async (v) => {
-        this.plugin.settings.repo = v;
-        await this.plugin.saveSettings();
-      }));
-    new Setting(containerEl)
-      .setName("Branch")
-      .addText((t) => t.setValue(this.plugin.settings.branch).onChange(async (v) => {
-        this.plugin.settings.branch = v;
-        await this.plugin.saveSettings();
-      }));
-    new Setting(containerEl)
-      .setName("Target directory")
-      .setDesc('Where notes land in the repo, e.g. "blog" for posts.')
-      .addText((t) => t.setValue(this.plugin.settings.targetDir).onChange(async (v) => {
-        this.plugin.settings.targetDir = v;
-        await this.plugin.saveSettings();
-      }));
-    new Setting(containerEl)
-      .setName("GitHub token")
-      .setDesc("Fine-grained PAT with Contents read/write on the repo only.")
-      .addText((t) => {
-        t.setValue(this.plugin.settings.token);
-        t.inputEl.type = "password";
-        t.onChange(async (v) => {
-          this.plugin.settings.token = v;
-          await this.plugin.saveSettings();
+    for (const definition of this.getSettingDefinitions()) {
+      const row = new Setting(containerEl).setName(definition.name);
+      if (definition.desc) row.setDesc(definition.desc);
+      definition.render(row);
+    }
+  }
+
+  getSettingDefinitions(): PostlySettingDefinition[] {
+    return [
+      this.textSetting("owner", "Repository owner"),
+      this.textSetting("repo", "Repository", "The postly content repository (engine + blog/ + pages/)."),
+      this.textSetting("branch", "Branch"),
+      this.textSetting("targetDir", "Target directory", 'Where notes land in the repo, e.g. "blog" for posts.'),
+      this.textSetting("token", "GitHub token", "Fine-grained PAT with Contents read/write on the repo only."),
+      {
+        name: "Strip frontmatter",
+        desc: "The blog never depends on frontmatter; keep it vault-local.",
+        render: (row) => {
+          row.addToggle(toggle => toggle.setValue(this.plugin.settings.stripFrontmatter).onChange(async (value) => {
+            this.plugin.settings.stripFrontmatter = value;
+            await this.plugin.saveSettings();
+          }));
+        },
+      },
+    ];
+  }
+
+  private textSetting(key: "owner" | "repo" | "branch" | "targetDir" | "token", name: string, desc?: string): PostlySettingDefinition {
+    return {
+      name,
+      desc,
+      render: (row) => {
+        row.addText(text => {
+          if (key === "token") text.inputEl.type = "password";
+          text.setValue(this.plugin.settings[key]).onChange(async (value) => {
+            this.plugin.settings[key] = value;
+            await this.plugin.saveSettings();
+          });
         });
-      });
-    new Setting(containerEl)
-      .setName("Strip frontmatter")
-      .setDesc("The blog never depends on frontmatter; keep it vault-local.")
-      .addToggle((tg) => tg.setValue(this.plugin.settings.stripFrontmatter).onChange(async (v) => {
-        this.plugin.settings.stripFrontmatter = v;
-        await this.plugin.saveSettings();
-      }));
+      },
+    };
   }
 }
+
+type PostlySettingDefinition = Omit<SettingDefinitionRender, "name" | "render"> & {
+  name: string;
+  render: (row: Setting) => void;
+};
